@@ -1,0 +1,681 @@
+import React, { useState, useEffect } from 'react';
+import { X, ChevronLeft, ChevronRight, Check, User, Phone, MessageSquare, Clock, Scissors } from 'lucide-react';
+import { Service, Barber, Appointment } from '../../types';
+import { services } from '../../data/services';
+import { barbers } from '../../data/barbers';
+import {
+  getAvailableSlots,
+  formatPrice,
+  formatDate,
+  generateId,
+  getMinDate,
+  getMaxDate,
+  getDayName,
+  isBarberAvailableOnDate,
+} from '../../utils/helpers';
+import { saveAppointment } from '../../utils/localStorage';
+
+interface BookingModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  preSelectedService?: Service | null;
+}
+
+type Step = 'service' | 'barber' | 'date' | 'time' | 'info' | 'success';
+
+const STEPS: Step[] = ['service', 'barber', 'date', 'time', 'info'];
+const STEP_LABELS = ['Serviço', 'Barbeiro', 'Data', 'Horário', 'Dados'];
+
+const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelectedService }) => {
+  const [step, setStep] = useState<Step>('service');
+  const [selectedService, setSelectedService] = useState<Service | null>(null);
+  const [selectedBarber, setSelectedBarber] = useState<Barber | null>(null);
+  const [selectedDate, setSelectedDate] = useState('');
+  const [selectedTime, setSelectedTime] = useState('');
+  const [availableSlots, setAvailableSlots] = useState<string[]>([]);
+  const [clientName, setClientName] = useState('');
+  const [clientPhone, setClientPhone] = useState('');
+  const [observations, setObservations] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [savedAppointment, setSavedAppointment] = useState<Appointment | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setSelectedService(preSelectedService ?? null);
+    setSelectedBarber(null);
+    setSelectedDate('');
+    setSelectedTime('');
+    setClientName('');
+    setClientPhone('');
+    setObservations('');
+    setErrors({});
+    setSavedAppointment(null);
+    setStep(preSelectedService ? 'barber' : 'service');
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = ''; };
+  }, [isOpen, preSelectedService]);
+
+  useEffect(() => {
+    if (selectedBarber && selectedDate) {
+      setAvailableSlots(getAvailableSlots(selectedBarber.id, selectedDate));
+      setSelectedTime('');
+    }
+  }, [selectedBarber, selectedDate]);
+
+  const currentIdx = STEPS.indexOf(step as Step);
+
+  const goNext = () => {
+    if (step === 'info') { handleConfirm(); return; }
+    const next = STEPS[currentIdx + 1];
+    if (next) setStep(next);
+  };
+
+  const goBack = () => {
+    const prev = STEPS[currentIdx - 1];
+    if (prev) setStep(prev);
+  };
+
+  const canGoNext = () => {
+    if (step === 'service') return !!selectedService;
+    if (step === 'barber') return !!selectedBarber;
+    if (step === 'date') return !!selectedDate && (selectedBarber ? isBarberAvailableOnDate(selectedBarber.id, selectedDate) : false);
+    if (step === 'time') return !!selectedTime;
+    return true;
+  };
+
+  const handleConfirm = () => {
+    const newErrors: Record<string, string> = {};
+    if (!clientName.trim()) newErrors.clientName = 'Nome é obrigatório';
+    if (!clientPhone.trim()) newErrors.clientPhone = 'Telefone é obrigatório';
+    else if (clientPhone.replace(/\D/g, '').length < 10) newErrors.clientPhone = 'Telefone inválido (mínimo 10 dígitos)';
+    setErrors(newErrors);
+    if (Object.keys(newErrors).length > 0) return;
+    if (!selectedService || !selectedBarber || !selectedDate || !selectedTime) return;
+
+    const appointment: Appointment = {
+      id: generateId(),
+      clientName: clientName.trim(),
+      clientPhone: clientPhone.replace(/\D/g, ''),
+      serviceId: selectedService.id,
+      barberId: selectedBarber.id,
+      date: selectedDate,
+      time: selectedTime,
+      observations: observations.trim(),
+      status: 'agendado',
+      createdAt: new Date().toISOString(),
+    };
+
+    saveAppointment(appointment);
+    setSavedAppointment(appointment);
+    setStep('success');
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      {/* Overlay */}
+      <div
+        className="absolute inset-0"
+        style={{ backgroundColor: 'rgba(0,0,0,0.85)' }}
+        onClick={onClose}
+      />
+
+      {/* Modal */}
+      <div
+        className="relative w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl shadow-2xl"
+        style={{ backgroundColor: '#0f0f0f', border: '1px solid #222' }}
+      >
+        {/* Header */}
+        <div
+          className="sticky top-0 z-10 px-5 pt-5 pb-4"
+          style={{ backgroundColor: '#0f0f0f', borderBottom: '1px solid #1e1e1e' }}
+        >
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <Scissors className="w-4 h-4" style={{ color: '#c9a84c' }} />
+              <h2
+                className="text-lg font-bold"
+                style={{ fontFamily: 'Playfair Display, serif' }}
+              >
+                Agendar Horário
+              </h2>
+            </div>
+            <button
+              onClick={onClose}
+              className="w-8 h-8 flex items-center justify-center rounded-full transition-colors"
+              style={{ color: '#888' }}
+              onMouseEnter={e => {
+                e.currentTarget.style.backgroundColor = '#222';
+                e.currentTarget.style.color = '#fff';
+              }}
+              onMouseLeave={e => {
+                e.currentTarget.style.backgroundColor = 'transparent';
+                e.currentTarget.style.color = '#888';
+              }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Progress bar */}
+          {step !== 'success' && (
+            <div className="flex items-center gap-1.5">
+              {STEPS.map((s, i) => (
+                <React.Fragment key={s}>
+                  <div className="flex flex-col items-center gap-1">
+                    <div
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300"
+                      style={{
+                        backgroundColor: i < currentIdx ? '#c9a84c' : i === currentIdx ? '#c9a84c' : '#222',
+                        color: i <= currentIdx ? '#0a0a0a' : '#555',
+                      }}
+                    >
+                      {i < currentIdx ? <Check className="w-3.5 h-3.5" /> : i + 1}
+                    </div>
+                    <span
+                      className="text-[9px] font-medium hidden sm:block"
+                      style={{ color: i <= currentIdx ? '#c9a84c' : '#444' }}
+                    >
+                      {STEP_LABELS[i]}
+                    </span>
+                  </div>
+                  {i < STEPS.length - 1 && (
+                    <div
+                      className="flex-1 h-0.5 mb-3 transition-all duration-300"
+                      style={{ backgroundColor: i < currentIdx ? '#c9a84c' : '#222' }}
+                    />
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="p-5">
+          {/* ── STEP: SERVICE ── */}
+          {step === 'service' && (
+            <div>
+              <h3 className="text-base font-semibold mb-4" style={{ color: '#ccc' }}>
+                Escolha o serviço desejado
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {services.map(service => {
+                  const selected = selectedService?.id === service.id;
+                  return (
+                    <button
+                      key={service.id}
+                      onClick={() => { setSelectedService(service); goNext(); }}
+                      className="text-left p-4 rounded-xl border transition-all duration-200"
+                      style={{
+                        backgroundColor: selected ? 'rgba(201,168,76,0.1)' : '#1a1a1a',
+                        borderColor: selected ? '#c9a84c' : '#2a2a2a',
+                      }}
+                      onMouseEnter={e => {
+                        if (!selected) {
+                          e.currentTarget.style.borderColor = 'rgba(201,168,76,0.4)';
+                          e.currentTarget.style.backgroundColor = '#1e1e1e';
+                        }
+                      }}
+                      onMouseLeave={e => {
+                        if (!selected) {
+                          e.currentTarget.style.borderColor = '#2a2a2a';
+                          e.currentTarget.style.backgroundColor = '#1a1a1a';
+                        }
+                      }}
+                    >
+                      <span className="text-2xl block mb-2">{service.icon}</span>
+                      <span className="font-semibold block">{service.name}</span>
+                      <span className="text-xs block mt-1 leading-relaxed" style={{ color: '#888' }}>
+                        {service.description}
+                      </span>
+                      <div className="flex items-center justify-between mt-3">
+                        <span className="flex items-center gap-1 text-xs" style={{ color: '#666' }}>
+                          <Clock className="w-3 h-3" />
+                          {service.duration} min
+                        </span>
+                        <span className="font-bold text-sm" style={{ color: '#c9a84c' }}>
+                          {formatPrice(service.price)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ── STEP: BARBER ── */}
+          {step === 'barber' && (
+            <div>
+              <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
+                Escolha seu barbeiro
+              </h3>
+              {selectedService && (
+                <p className="text-xs mb-4" style={{ color: '#666' }}>
+                  Serviço: <span style={{ color: '#c9a84c' }}>{selectedService.name}</span>
+                </p>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {barbers.map(barber => {
+                  const selected = selectedBarber?.id === barber.id;
+                  return (
+                    <button
+                      key={barber.id}
+                      onClick={() => { setSelectedBarber(barber); goNext(); }}
+                      className="text-left p-4 rounded-xl border transition-all duration-200"
+                      style={{
+                        backgroundColor: selected ? 'rgba(201,168,76,0.1)' : '#1a1a1a',
+                        borderColor: selected ? '#c9a84c' : '#2a2a2a',
+                      }}
+                      onMouseEnter={e => {
+                        if (!selected) {
+                          e.currentTarget.style.borderColor = 'rgba(201,168,76,0.4)';
+                          e.currentTarget.style.backgroundColor = '#1e1e1e';
+                        }
+                      }}
+                      onMouseLeave={e => {
+                        if (!selected) {
+                          e.currentTarget.style.borderColor = '#2a2a2a';
+                          e.currentTarget.style.backgroundColor = '#1a1a1a';
+                        }
+                      }}
+                    >
+                      <div className="flex items-center gap-3 mb-3">
+                        <div
+                          className="w-11 h-11 rounded-full flex items-center justify-center text-base font-bold flex-shrink-0"
+                          style={{ backgroundColor: barber.avatarColor, border: '2px solid rgba(201,168,76,0.2)' }}
+                        >
+                          {barber.initials}
+                        </div>
+                        <div>
+                          <span className="font-semibold block text-sm">{barber.name}</span>
+                          <span className="text-xs" style={{ color: '#c9a84c' }}>
+                            {barber.specialty}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-xs leading-relaxed mb-3" style={{ color: '#888' }}>
+                        {barber.bio}
+                      </p>
+                      <div className="flex gap-1">
+                        {[0, 1, 2, 3, 4, 5, 6].map(day => (
+                          <span
+                            key={day}
+                            className="flex-1 text-center py-0.5 rounded text-[9px] font-semibold"
+                            style={{
+                              backgroundColor: barber.availableDays.includes(day) ? 'rgba(201,168,76,0.12)' : '#111',
+                              color: barber.availableDays.includes(day) ? '#c9a84c' : '#333',
+                            }}
+                          >
+                            {getDayName(day)}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-5">
+                <button
+                  onClick={goBack}
+                  className="flex items-center gap-1.5 text-sm transition-colors"
+                  style={{ color: '#666' }}
+                  onMouseEnter={e => (e.currentTarget.style.color = '#ccc')}
+                  onMouseLeave={e => (e.currentTarget.style.color = '#666')}
+                >
+                  <ChevronLeft className="w-4 h-4" /> Voltar
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ── STEP: DATE ── */}
+          {step === 'date' && (
+            <div>
+              <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
+                Escolha a data
+              </h3>
+              <p className="text-xs mb-5" style={{ color: '#666' }}>
+                {selectedService?.name} · {selectedBarber?.name}
+              </p>
+
+              <div className="mb-4">
+                <label className="block text-sm font-medium mb-2" style={{ color: '#aaa' }}>
+                  Data do agendamento
+                </label>
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={e => setSelectedDate(e.target.value)}
+                  min={getMinDate()}
+                  max={getMaxDate()}
+                  className="w-full p-3 rounded-lg text-white text-sm focus:outline-none transition-colors"
+                  style={{
+                    backgroundColor: '#1a1a1a',
+                    border: '1px solid #2a2a2a',
+                    colorScheme: 'dark',
+                  }}
+                  onFocus={e => (e.target.style.borderColor = '#c9a84c')}
+                  onBlur={e => (e.target.style.borderColor = '#2a2a2a')}
+                />
+              </div>
+
+              {selectedDate && selectedBarber && !isBarberAvailableOnDate(selectedBarber.id, selectedDate) && (
+                <div
+                  className="p-3 rounded-lg text-sm mb-4"
+                  style={{ backgroundColor: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', color: '#f87171' }}
+                >
+                  {selectedBarber.name} não atende neste dia. Dias disponíveis:{' '}
+                  {selectedBarber.availableDays.map(getDayName).join(', ')}
+                </div>
+              )}
+
+              {selectedBarber && (
+                <p className="text-xs" style={{ color: '#555' }}>
+                  Dias disponíveis:{' '}
+                  {selectedBarber.availableDays.map(getDayName).join(', ')}
+                </p>
+              )}
+
+              <div className="flex items-center gap-3 mt-6">
+                <button
+                  onClick={goBack}
+                  className="flex items-center gap-1.5 text-sm transition-colors"
+                  style={{ color: '#666' }}
+                  onMouseEnter={e => (e.currentTarget.style.color = '#ccc')}
+                  onMouseLeave={e => (e.currentTarget.style.color = '#666')}
+                >
+                  <ChevronLeft className="w-4 h-4" /> Voltar
+                </button>
+                <button
+                  onClick={goNext}
+                  disabled={!canGoNext()}
+                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-sm text-sm font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{ backgroundColor: '#c9a84c', color: '#0a0a0a' }}
+                >
+                  Próximo <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ── STEP: TIME ── */}
+          {step === 'time' && (
+            <div>
+              <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
+                Escolha o horário
+              </h3>
+              <p className="text-xs mb-5" style={{ color: '#666' }}>
+                {formatDate(selectedDate)} · {selectedBarber?.name}
+              </p>
+
+              {availableSlots.length === 0 ? (
+                <div
+                  className="p-6 text-center rounded-xl border"
+                  style={{ backgroundColor: '#1a1a1a', borderColor: '#2a2a2a' }}
+                >
+                  <p style={{ color: '#888' }}>Nenhum horário disponível para esta data.</p>
+                  <button
+                    onClick={goBack}
+                    className="mt-3 text-sm font-semibold"
+                    style={{ color: '#c9a84c' }}
+                  >
+                    Escolher outra data
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+                  {availableSlots.map(slot => {
+                    const selected = selectedTime === slot;
+                    return (
+                      <button
+                        key={slot}
+                        onClick={() => setSelectedTime(slot)}
+                        className="py-2.5 px-1 rounded-lg text-sm font-semibold border transition-all duration-150"
+                        style={{
+                          backgroundColor: selected ? '#c9a84c' : '#1a1a1a',
+                          borderColor: selected ? '#c9a84c' : '#2a2a2a',
+                          color: selected ? '#0a0a0a' : '#ccc',
+                        }}
+                        onMouseEnter={e => {
+                          if (!selected) {
+                            e.currentTarget.style.borderColor = 'rgba(201,168,76,0.5)';
+                            e.currentTarget.style.color = '#c9a84c';
+                          }
+                        }}
+                        onMouseLeave={e => {
+                          if (!selected) {
+                            e.currentTarget.style.borderColor = '#2a2a2a';
+                            e.currentTarget.style.color = '#ccc';
+                          }
+                        }}
+                      >
+                        {slot}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex items-center gap-3 mt-6">
+                <button
+                  onClick={goBack}
+                  className="flex items-center gap-1.5 text-sm transition-colors"
+                  style={{ color: '#666' }}
+                  onMouseEnter={e => (e.currentTarget.style.color = '#ccc')}
+                  onMouseLeave={e => (e.currentTarget.style.color = '#666')}
+                >
+                  <ChevronLeft className="w-4 h-4" /> Voltar
+                </button>
+                <button
+                  onClick={goNext}
+                  disabled={!selectedTime}
+                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-sm text-sm font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{ backgroundColor: '#c9a84c', color: '#0a0a0a' }}
+                >
+                  Próximo <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ── STEP: INFO ── */}
+          {step === 'info' && (
+            <div>
+              <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
+                Seus dados
+              </h3>
+              <p className="text-xs mb-5" style={{ color: '#666' }}>
+                Preencha para confirmar o agendamento
+              </p>
+
+              <div className="space-y-4">
+                {/* Name */}
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold mb-1.5" style={{ color: '#aaa' }}>
+                    <User className="w-3.5 h-3.5" /> Nome completo *
+                  </label>
+                  <input
+                    type="text"
+                    value={clientName}
+                    onChange={e => setClientName(e.target.value)}
+                    placeholder="Seu nome"
+                    className="w-full p-3 rounded-lg text-white text-sm placeholder-gray-700 focus:outline-none transition-colors"
+                    style={{
+                      backgroundColor: '#1a1a1a',
+                      border: `1px solid ${errors.clientName ? '#ef4444' : '#2a2a2a'}`,
+                    }}
+                    onFocus={e => (e.target.style.borderColor = errors.clientName ? '#ef4444' : '#c9a84c')}
+                    onBlur={e => (e.target.style.borderColor = errors.clientName ? '#ef4444' : '#2a2a2a')}
+                  />
+                  {errors.clientName && (
+                    <p className="text-xs mt-1" style={{ color: '#ef4444' }}>{errors.clientName}</p>
+                  )}
+                </div>
+
+                {/* Phone */}
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold mb-1.5" style={{ color: '#aaa' }}>
+                    <Phone className="w-3.5 h-3.5" /> WhatsApp / Telefone *
+                  </label>
+                  <input
+                    type="tel"
+                    value={clientPhone}
+                    onChange={e => setClientPhone(e.target.value)}
+                    placeholder="(85) 99999-9999"
+                    className="w-full p-3 rounded-lg text-white text-sm placeholder-gray-700 focus:outline-none transition-colors"
+                    style={{
+                      backgroundColor: '#1a1a1a',
+                      border: `1px solid ${errors.clientPhone ? '#ef4444' : '#2a2a2a'}`,
+                    }}
+                    onFocus={e => (e.target.style.borderColor = errors.clientPhone ? '#ef4444' : '#c9a84c')}
+                    onBlur={e => (e.target.style.borderColor = errors.clientPhone ? '#ef4444' : '#2a2a2a')}
+                  />
+                  {errors.clientPhone && (
+                    <p className="text-xs mt-1" style={{ color: '#ef4444' }}>{errors.clientPhone}</p>
+                  )}
+                </div>
+
+                {/* Observations */}
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold mb-1.5" style={{ color: '#aaa' }}>
+                    <MessageSquare className="w-3.5 h-3.5" /> Observações (opcional)
+                  </label>
+                  <textarea
+                    value={observations}
+                    onChange={e => setObservations(e.target.value)}
+                    placeholder="Alguma preferência ou observação..."
+                    rows={3}
+                    className="w-full p-3 rounded-lg text-white text-sm placeholder-gray-700 focus:outline-none transition-colors resize-none"
+                    style={{ backgroundColor: '#1a1a1a', border: '1px solid #2a2a2a' }}
+                    onFocus={e => (e.target.style.borderColor = '#c9a84c')}
+                    onBlur={e => (e.target.style.borderColor = '#2a2a2a')}
+                  />
+                </div>
+
+                {/* Summary */}
+                <div
+                  className="p-4 rounded-xl"
+                  style={{ backgroundColor: '#1a1a1a', border: '1px solid #2a2a2a' }}
+                >
+                  <p className="text-xs font-bold uppercase tracking-wide mb-3" style={{ color: '#c9a84c' }}>
+                    Resumo do Agendamento
+                  </p>
+                  <div className="grid grid-cols-2 gap-y-2 text-sm">
+                    {[
+                      ['Serviço', selectedService?.name],
+                      ['Barbeiro', selectedBarber?.name],
+                      ['Data', formatDate(selectedDate)],
+                      ['Horário', selectedTime],
+                    ].map(([label, value]) => (
+                      <React.Fragment key={label}>
+                        <span style={{ color: '#666' }}>{label}</span>
+                        <span style={{ color: '#ccc' }}>{value}</span>
+                      </React.Fragment>
+                    ))}
+                    <span style={{ color: '#666' }}>Valor</span>
+                    <span className="font-bold" style={{ color: '#c9a84c' }}>
+                      {formatPrice(selectedService?.price ?? 0)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 mt-6">
+                <button
+                  onClick={goBack}
+                  className="flex items-center gap-1.5 text-sm transition-colors"
+                  style={{ color: '#666' }}
+                  onMouseEnter={e => (e.currentTarget.style.color = '#ccc')}
+                  onMouseLeave={e => (e.currentTarget.style.color = '#666')}
+                >
+                  <ChevronLeft className="w-4 h-4" /> Voltar
+                </button>
+                <button
+                  onClick={handleConfirm}
+                  className="flex-1 flex items-center justify-center gap-2 py-3 rounded-sm text-sm font-bold transition-all hover:brightness-110"
+                  style={{ backgroundColor: '#c9a84c', color: '#0a0a0a', boxShadow: '0 4px 14px rgba(201,168,76,0.3)' }}
+                >
+                  Confirmar Agendamento
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ── STEP: SUCCESS ── */}
+          {step === 'success' && (
+            <div className="py-8 text-center">
+              <div
+                className="w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6"
+                style={{
+                  backgroundColor: 'rgba(201,168,76,0.12)',
+                  border: '2px solid rgba(201,168,76,0.4)',
+                }}
+              >
+                <Check className="w-10 h-10" style={{ color: '#c9a84c' }} />
+              </div>
+
+              <h3
+                className="text-2xl font-bold mb-2"
+                style={{ fontFamily: 'Playfair Display, serif' }}
+              >
+                Agendamento Confirmado!
+              </h3>
+              <p className="text-sm mb-6" style={{ color: '#888' }}>
+                Seu horário foi reservado com sucesso. Te esperamos!
+              </p>
+
+              {savedAppointment && (
+                <div
+                  className="p-4 rounded-xl text-left mb-6 max-w-xs mx-auto"
+                  style={{ backgroundColor: '#1a1a1a', border: '1px solid #2a2a2a' }}
+                >
+                  <div className="grid grid-cols-2 gap-y-2 text-sm">
+                    {[
+                      ['Serviço', selectedService?.name],
+                      ['Barbeiro', selectedBarber?.name],
+                      ['Data', formatDate(savedAppointment.date)],
+                      ['Horário', savedAppointment.time],
+                    ].map(([label, value]) => (
+                      <React.Fragment key={label}>
+                        <span style={{ color: '#666' }}>{label}</span>
+                        <span style={{ color: '#ccc' }}>{value}</span>
+                      </React.Fragment>
+                    ))}
+                    <span style={{ color: '#666' }}>Cód.</span>
+                    <span className="font-mono text-xs" style={{ color: '#555' }}>
+                      {savedAppointment.id.slice(0, 8).toUpperCase()}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <p className="text-xs mb-6 max-w-xs mx-auto" style={{ color: '#555' }}>
+                Em caso de dúvidas, entre em contato pelo WhatsApp{' '}
+                <a
+                  href="https://wa.me/5585883677816"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: '#c9a84c' }}
+                >
+                  (85) 8836-7816
+                </a>
+              </p>
+
+              <button
+                onClick={onClose}
+                className="px-8 py-3 rounded-sm font-bold transition-all hover:brightness-110"
+                style={{ backgroundColor: '#c9a84c', color: '#0a0a0a' }}
+              >
+                Fechar
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default BookingModal;

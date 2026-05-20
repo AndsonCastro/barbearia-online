@@ -1,0 +1,48 @@
+import { Barber } from '../types';
+
+export const barbers: Barber[] = [
+  {
+    id: 'carlos',
+    name: 'Carlos Mendes',
+    specialty: 'Cortes Clássicos & Modernos',
+    initials: 'CM',
+    avatarColor: '#1a3a6a',
+    availableDays: [1, 2, 3, 4, 5, 6],
+    workStart: '09:00',
+    workEnd: '19:00',
+    bio: 'Mais de 10 anos de experiência. Especialista em cortes clássicos com toque contemporâneo.',
+  },
+  {
+    id: 'rafael',
+    name: 'Rafael Oliveira',
+    specialty: 'Barbas & Tratamentos',
+    initials: 'RO',
+    avatarColor: '#5a1a1a',
+    availableDays: [1, 2, 3, 4, 5, 6],
+    workStart: '09:00',
+    workEnd: '18:00',
+    bio: 'Mestre em barbas. Especializado em pigmentações, tratamentos capilares e designs exclusivos.',
+  },
+  {
+    id: 'lucas',
+    name: 'Lucas Santos',
+    specialty: 'Degradês & Navalhados',
+    initials: 'LS',
+    avatarColor: '#1a4a2a',
+    availableDays: [2, 3, 4, 5, 6],
+    workStart: '10:00',
+    workEnd: '19:00',
+    bio: 'Referência em degradês precisos e acabamentos navalhados. Cada detalhe com maestria.',
+  },
+  {
+    id: 'thiago',
+    name: 'Thiago Costa',
+    specialty: 'Estilos Urbanos',
+    initials: 'TC',
+    avatarColor: '#4a3a1a',
+    availableDays: [1, 2, 3, 4, 5],
+    workStart: '09:00',
+    workEnd: '17:00',
+    bio: 'Especialista em estilos urbanos, riscos, designs e cortes streetwear. Criatividade em cada atendimento.',
+  },
+];
