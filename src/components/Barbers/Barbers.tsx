@@ -1,12 +1,13 @@
-import React from 'react';
-import { barbers } from '../../data/barbers';
+import React, { useState, useEffect } from 'react';
+import { Barber } from '../../types';
+import { getBarbers } from '../../lib/api';
 import { getDayName } from '../../utils/helpers';
 
 interface BarbersProps {
   onBookingOpen: () => void;
 }
 
-const BarberCard: React.FC<{ barber: (typeof barbers)[0]; onBook: () => void }> = ({
+const BarberCard: React.FC<{ barber: Barber; onBook: () => void }> = ({
   barber,
   onBook,
 }) => {
@@ -107,6 +108,12 @@ const BarberCard: React.FC<{ barber: (typeof barbers)[0]; onBook: () => void }> 
 };
 
 const Barbers: React.FC<BarbersProps> = ({ onBookingOpen }) => {
+  const [barbers, setBarbers] = useState<Barber[]>([]);
+
+  useEffect(() => {
+    getBarbers().then(setBarbers).catch(console.error);
+  }, []);
+
   return (
     <section
       id="barbeiros"

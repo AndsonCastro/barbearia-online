@@ -1,5 +1,5 @@
-import { barbers } from '../data/barbers';
-import { isTimeSlotBooked } from './localStorage';
+import { Barber } from '../types';
+import { isTimeSlotBooked } from '../lib/api';
 
 export function generateTimeSlots(start: string, end: string, intervalMinutes = 30): string[] {
   const slots: string[] = [];
@@ -16,20 +16,20 @@ export function generateTimeSlots(start: string, end: string, intervalMinutes = 
   return slots;
 }
 
-export function getAvailableSlots(barberId: string, date: string): string[] {
-  const barber = barbers.find(b => b.id === barberId);
-  if (!barber) return [];
+export function isBarberAvailableOnDate(barber: Barber, date: string): boolean {
+  if (!date) return false;
+  const dayOfWeek = new Date(date + 'T00:00:00').getDay();
+  return barber.availableDays.includes(dayOfWeek);
+}
+
+export async function getAvailableSlots(barber: Barber, date: string): Promise<string[]> {
   const dayOfWeek = new Date(date + 'T00:00:00').getDay();
   if (!barber.availableDays.includes(dayOfWeek)) return [];
   const all = generateTimeSlots(barber.workStart, barber.workEnd);
-  return all.filter(slot => !isTimeSlotBooked(barberId, date, slot));
-}
-
-export function isBarberAvailableOnDate(barberId: string, date: string): boolean {
-  const barber = barbers.find(b => b.id === barberId);
-  if (!barber || !date) return false;
-  const dayOfWeek = new Date(date + 'T00:00:00').getDay();
-  return barber.availableDays.includes(dayOfWeek);
+  const results = await Promise.all(
+    all.map(slot => isTimeSlotBooked(barber.id, date, slot))
+  );
+  return all.filter((_, i) => !results[i]);
 }
 
 export function formatDate(dateStr: string): string {
@@ -54,13 +54,14 @@ export function generateId(): string {
 }
 
 export function getMinDate(): string {
-  return new Date().toISOString().split('T')[0];
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export function getMaxDate(): string {
   const d = new Date();
   d.setDate(d.getDate() + 60);
-  return d.toISOString().split('T')[0];
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export function getDayName(day: number): string {

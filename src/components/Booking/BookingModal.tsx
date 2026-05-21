@@ -1,19 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { X, ChevronLeft, ChevronRight, Check, User, Phone, MessageSquare, Clock, Scissors } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Check, User, Phone, MessageSquare, Clock, Scissors, Loader2 } from 'lucide-react';
 import { Service, Barber, Appointment } from '../../types';
-import { services } from '../../data/services';
-import { barbers } from '../../data/barbers';
+import { getServices, getBarbers, createAppointment } from '../../lib/api';
 import {
   getAvailableSlots,
   formatPrice,
   formatDate,
-  generateId,
   getMinDate,
   getMaxDate,
   getDayName,
   isBarberAvailableOnDate,
 } from '../../utils/helpers';
-import { saveAppointment } from '../../utils/localStorage';
 
 interface BookingModalProps {
   isOpen: boolean;
@@ -28,19 +25,26 @@ const STEP_LABELS = ['Serviço', 'Barbeiro', 'Data', 'Horário', 'Dados'];
 
 const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelectedService }) => {
   const [step, setStep] = useState<Step>('service');
+  const [services, setServices] = useState<Service[]>([]);
+  const [barbers, setBarbers] = useState<Barber[]>([]);
+  const [isLoadingData, setIsLoadingData] = useState(false);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [selectedBarber, setSelectedBarber] = useState<Barber | null>(null);
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedTime, setSelectedTime] = useState('');
   const [availableSlots, setAvailableSlots] = useState<string[]>([]);
+  const [isSlotsLoading, setIsSlotsLoading] = useState(false);
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [observations, setObservations] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [savedAppointment, setSavedAppointment] = useState<Appointment | null>(null);
 
+  // Carrega barbeiros e serviços do Supabase ao abrir o modal
   useEffect(() => {
     if (!isOpen) return;
+
     setSelectedService(preSelectedService ?? null);
     setSelectedBarber(null);
     setSelectedDate('');
@@ -52,14 +56,33 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
     setSavedAppointment(null);
     setStep(preSelectedService ? 'barber' : 'service');
     document.body.style.overflow = 'hidden';
+
+    setIsLoadingData(true);
+    Promise.all([getServices(), getBarbers()])
+      .then(([svcs, brbs]) => {
+        setServices(svcs);
+        setBarbers(brbs);
+        // Se veio com serviço pré-selecionado, atualiza com dados frescos do banco
+        if (preSelectedService) {
+          const fresh = svcs.find(s => s.id === preSelectedService.id);
+          if (fresh) setSelectedService(fresh);
+        }
+      })
+      .catch(err => console.error('Erro ao carregar dados:', err))
+      .finally(() => setIsLoadingData(false));
+
     return () => { document.body.style.overflow = ''; };
   }, [isOpen, preSelectedService]);
 
+  // Busca horários disponíveis quando barbeiro ou data muda
   useEffect(() => {
-    if (selectedBarber && selectedDate) {
-      setAvailableSlots(getAvailableSlots(selectedBarber.id, selectedDate));
-      setSelectedTime('');
-    }
+    if (!selectedBarber || !selectedDate) return;
+    setSelectedTime('');
+    setIsSlotsLoading(true);
+    getAvailableSlots(selectedBarber, selectedDate)
+      .then(setAvailableSlots)
+      .catch(err => { console.error('Erro ao buscar horários:', err); setAvailableSlots([]); })
+      .finally(() => setIsSlotsLoading(false));
   }, [selectedBarber, selectedDate]);
 
   const currentIdx = STEPS.indexOf(step as Step);
@@ -78,12 +101,12 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
   const canGoNext = () => {
     if (step === 'service') return !!selectedService;
     if (step === 'barber') return !!selectedBarber;
-    if (step === 'date') return !!selectedDate && (selectedBarber ? isBarberAvailableOnDate(selectedBarber.id, selectedDate) : false);
+    if (step === 'date') return !!selectedDate && (selectedBarber ? isBarberAvailableOnDate(selectedBarber, selectedDate) : false);
     if (step === 'time') return !!selectedTime;
     return true;
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     const newErrors: Record<string, string> = {};
     if (!clientName.trim()) newErrors.clientName = 'Nome é obrigatório';
     if (!clientPhone.trim()) newErrors.clientPhone = 'Telefone é obrigatório';
@@ -92,22 +115,26 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
     if (Object.keys(newErrors).length > 0) return;
     if (!selectedService || !selectedBarber || !selectedDate || !selectedTime) return;
 
-    const appointment: Appointment = {
-      id: generateId(),
-      clientName: clientName.trim(),
-      clientPhone: clientPhone.replace(/\D/g, ''),
-      serviceId: selectedService.id,
-      barberId: selectedBarber.id,
-      date: selectedDate,
-      time: selectedTime,
-      observations: observations.trim(),
-      status: 'agendado',
-      createdAt: new Date().toISOString(),
-    };
-
-    saveAppointment(appointment);
-    setSavedAppointment(appointment);
-    setStep('success');
+    setIsSubmitting(true);
+    try {
+      const appointment = await createAppointment({
+        clientName: clientName.trim(),
+        clientPhone: clientPhone.replace(/\D/g, ''),
+        serviceId: selectedService.id,
+        barberId: selectedBarber.id,
+        date: selectedDate,
+        time: selectedTime,
+        observations: observations.trim(),
+        status: 'agendado',
+      });
+      setSavedAppointment(appointment);
+      setStep('success');
+    } catch (err) {
+      console.error('Erro ao criar agendamento:', err);
+      setErrors({ submit: 'Erro ao confirmar agendamento. Tente novamente.' });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -193,8 +220,15 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
         </div>
 
         <div className="p-5">
+          {/* Loading inicial */}
+          {isLoadingData && step !== 'success' && (
+            <div className="flex items-center justify-center py-16">
+              <Loader2 className="w-6 h-6 animate-spin" style={{ color: '#c9a84c' }} />
+            </div>
+          )}
+
           {/* ── STEP: SERVICE ── */}
-          {step === 'service' && (
+          {!isLoadingData && step === 'service' && (
             <div>
               <h3 className="text-base font-semibold mb-4" style={{ color: '#ccc' }}>
                 Escolha o serviço desejado
@@ -246,7 +280,7 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
           )}
 
           {/* ── STEP: BARBER ── */}
-          {step === 'barber' && (
+          {!isLoadingData && step === 'barber' && (
             <div>
               <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
                 Escolha seu barbeiro
@@ -331,7 +365,7 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
           )}
 
           {/* ── STEP: DATE ── */}
-          {step === 'date' && (
+          {!isLoadingData && step === 'date' && (
             <div>
               <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
                 Escolha a data
@@ -361,7 +395,7 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
                 />
               </div>
 
-              {selectedDate && selectedBarber && !isBarberAvailableOnDate(selectedBarber.id, selectedDate) && (
+              {selectedDate && selectedBarber && !isBarberAvailableOnDate(selectedBarber, selectedDate) && (
                 <div
                   className="p-3 rounded-lg text-sm mb-4"
                   style={{ backgroundColor: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', color: '#f87171' }}
@@ -401,7 +435,7 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
           )}
 
           {/* ── STEP: TIME ── */}
-          {step === 'time' && (
+          {!isLoadingData && step === 'time' && (
             <div>
               <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
                 Escolha o horário
@@ -410,7 +444,11 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
                 {formatDate(selectedDate)} · {selectedBarber?.name}
               </p>
 
-              {availableSlots.length === 0 ? (
+              {isSlotsLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="w-5 h-5 animate-spin" style={{ color: '#c9a84c' }} />
+                </div>
+              ) : availableSlots.length === 0 ? (
                 <div
                   className="p-6 text-center rounded-xl border"
                   style={{ backgroundColor: '#1a1a1a', borderColor: '#2a2a2a' }}
@@ -481,7 +519,7 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
           )}
 
           {/* ── STEP: INFO ── */}
-          {step === 'info' && (
+          {!isLoadingData && step === 'info' && (
             <div>
               <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
                 Seus dados
@@ -580,12 +618,17 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
                     </span>
                   </div>
                 </div>
+
+                {errors.submit && (
+                  <p className="text-sm text-center" style={{ color: '#ef4444' }}>{errors.submit}</p>
+                )}
               </div>
 
               <div className="flex items-center gap-3 mt-6">
                 <button
                   onClick={goBack}
-                  className="flex items-center gap-1.5 text-sm transition-colors"
+                  disabled={isSubmitting}
+                  className="flex items-center gap-1.5 text-sm transition-colors disabled:opacity-40"
                   style={{ color: '#666' }}
                   onMouseEnter={e => (e.currentTarget.style.color = '#ccc')}
                   onMouseLeave={e => (e.currentTarget.style.color = '#666')}
@@ -594,10 +637,18 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
                 </button>
                 <button
                   onClick={handleConfirm}
-                  className="flex-1 flex items-center justify-center gap-2 py-3 rounded-sm text-sm font-bold transition-all hover:brightness-110"
+                  disabled={isSubmitting}
+                  className="flex-1 flex items-center justify-center gap-2 py-3 rounded-sm text-sm font-bold transition-all hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed"
                   style={{ backgroundColor: '#c9a84c', color: '#0a0a0a', boxShadow: '0 4px 14px rgba(201,168,76,0.3)' }}
                 >
-                  Confirmar Agendamento
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Confirmando...
+                    </>
+                  ) : (
+                    'Confirmar Agendamento'
+                  )}
                 </button>
               </div>
             </div>
@@ -654,7 +705,7 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
               <p className="text-xs mb-6 max-w-xs mx-auto" style={{ color: '#555' }}>
                 Em caso de dúvidas, entre em contato pelo WhatsApp{' '}
                 <a
-                  href="https://wa.me/558588367816"
+                  href="https://wa.me/5585988367816"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: '#c9a84c' }}

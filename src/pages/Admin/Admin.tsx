@@ -1,18 +1,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Scissors, LogOut, Search, Trash2, RefreshCw, Eye } from 'lucide-react';
-import { Appointment, AppointmentStatus } from '../../types';
-import { services } from '../../data/services';
-import { barbers } from '../../data/barbers';
+import { Scissors, LogOut, Search, Trash2, RefreshCw, Eye, Loader2 } from 'lucide-react';
+import { Appointment, AppointmentStatus, Barber, Service } from '../../types';
+import { supabase } from '../../lib/supabase';
 import {
   getAppointments,
+  getBarbers,
+  getServices,
   updateAppointmentStatus,
   deleteAppointment,
-  seedSampleData,
-} from '../../utils/localStorage';
+} from '../../lib/api';
 import { formatDate, formatPhone, formatPrice } from '../../utils/helpers';
-
-const ADMIN_PASSWORD = 'admin123';
-const SESSION_KEY = 'barbearia_admin_auth';
 
 const STATUS_CONFIG: Record<
   AppointmentStatus,
@@ -46,60 +43,124 @@ const STATUS_CONFIG: Record<
 
 const Admin: React.FC = () => {
   const [isAuth, setIsAuth] = useState(false);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [barbers, setBarbers] = useState<Barber[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [isLoadingData, setIsLoadingData] = useState(false);
+
   const [filterDate, setFilterDate] = useState('');
   const [filterBarber, setFilterBarber] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [search, setSearch] = useState('');
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  const loadAppointments = useCallback(() => {
-    setAppointments(getAppointments());
+  const loadData = useCallback(async () => {
+    setIsLoadingData(true);
+    try {
+      const [apts, brbs, svcs] = await Promise.all([
+        getAppointments(),
+        getBarbers(),
+        getServices(),
+      ]);
+      setAppointments(apts);
+      setBarbers(brbs);
+      setServices(svcs);
+    } catch (err) {
+      console.error('Erro ao carregar dados:', err);
+    } finally {
+      setIsLoadingData(false);
+    }
   }, []);
 
+  // Verificar sessão existente ao montar
   useEffect(() => {
-    const auth = sessionStorage.getItem(SESSION_KEY);
-    if (auth === 'true') {
-      setIsAuth(true);
-      seedSampleData();
-      loadAppointments();
-    }
-  }, [loadAppointments]);
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) {
+        setIsAuth(true);
+        loadData();
+      }
+      setIsCheckingAuth(false);
+    });
 
-  const handleLogin = (e: React.FormEvent) => {
+    // Ouvir mudanças de auth (login/logout em outras abas)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setIsAuth(!!session);
+      if (session) loadData();
+    });
+
+    return () => subscription.unsubscribe();
+  }, [loadData]);
+
+  // Realtime: escutar novos agendamentos
+  useEffect(() => {
+    if (!isAuth) return;
+
+    const channel = supabase
+      .channel('appointments-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'appointments' },
+        () => { loadData(); }
+      )
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
+  }, [isAuth, loadData]);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password === ADMIN_PASSWORD) {
-      sessionStorage.setItem(SESSION_KEY, 'true');
-      setIsAuth(true);
-      setLoginError('');
-      seedSampleData();
-      loadAppointments();
-    } else {
-      setLoginError('Senha incorreta. Tente novamente.');
+    setIsLoggingIn(true);
+    setLoginError('');
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) {
+      setLoginError('Email ou senha incorretos.');
     }
+    setIsLoggingIn(false);
   };
 
-  const handleLogout = () => {
-    sessionStorage.removeItem(SESSION_KEY);
-    setIsAuth(false);
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setAppointments([]);
+    setBarbers([]);
+    setServices([]);
+    setEmail('');
     setPassword('');
   };
 
-  const handleStatusChange = (id: string, status: AppointmentStatus) => {
-    updateAppointmentStatus(id, status);
-    loadAppointments();
+  const handleStatusChange = async (id: string, status: AppointmentStatus) => {
+    try {
+      await updateAppointmentStatus(id, status);
+      setAppointments(prev =>
+        prev.map(a => (a.id === id ? { ...a, status } : a))
+      );
+    } catch (err) {
+      console.error('Erro ao atualizar status:', err);
+    }
   };
 
-  const handleDelete = (id: string) => {
-    deleteAppointment(id);
-    setDeleteId(null);
-    loadAppointments();
+  const handleDelete = async (id: string) => {
+    setIsDeleting(true);
+    try {
+      await deleteAppointment(id);
+      setAppointments(prev => prev.filter(a => a.id !== id));
+      setDeleteId(null);
+    } catch (err) {
+      console.error('Erro ao excluir:', err);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const getServiceName = (id: string) => services.find(s => s.id === id)?.name ?? id;
   const getBarberName = (id: string) => barbers.find(b => b.id === id)?.name ?? id;
+  const getServicePrice = (id: string) => services.find(s => s.id === id)?.price ?? 0;
 
   const filtered = appointments
     .filter(a => !filterDate || a.date === filterDate)
@@ -113,20 +174,26 @@ const Admin: React.FC = () => {
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
 
   // Stats
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
   const todayAppointments = appointments.filter(a => a.date === todayStr && a.status !== 'cancelado');
-  const todayRevenue = todayAppointments.reduce((sum, a) => {
-    const svc = services.find(s => s.id === a.serviceId);
-    return sum + (svc?.price ?? 0);
-  }, 0);
+  const todayRevenue = todayAppointments.reduce((sum, a) => sum + getServicePrice(a.serviceId), 0);
   const serviceCounts: Record<string, number> = {};
   appointments
     .filter(a => a.status !== 'cancelado')
-    .forEach(a => {
-      serviceCounts[a.serviceId] = (serviceCounts[a.serviceId] ?? 0) + 1;
-    });
-  const topService = Object.entries(serviceCounts)
-    .sort((a, b) => b[1] - a[1])[0];
+    .forEach(a => { serviceCounts[a.serviceId] = (serviceCounts[a.serviceId] ?? 0) + 1; });
+  const topService = Object.entries(serviceCounts).sort((a, b) => b[1] - a[1])[0];
+
+  // ── Carregando sessão ──
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: '#0a0a0a' }}>
+        <Loader2 className="w-6 h-6 animate-spin" style={{ color: '#c9a84c' }} />
+      </div>
+    );
+  }
 
   // ── Login Screen ──
   if (!isAuth) {
@@ -156,18 +223,35 @@ const Admin: React.FC = () => {
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold mb-1.5" style={{ color: '#888' }}>
-                Senha de acesso
+                Email
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                placeholder="admin@barbearia.com"
+                required
+                className="w-full p-3 rounded-lg text-white text-sm focus:outline-none transition-colors"
+                style={{ backgroundColor: '#1a1a1a', border: '1px solid #2a2a2a' }}
+                onFocus={e => (e.target.style.borderColor = '#c9a84c')}
+                onBlur={e => (e.target.style.borderColor = '#2a2a2a')}
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1.5" style={{ color: '#888' }}>
+                Senha
               </label>
               <input
                 type="password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 placeholder="••••••••"
+                required
                 className="w-full p-3 rounded-lg text-white text-sm focus:outline-none transition-colors"
                 style={{ backgroundColor: '#1a1a1a', border: '1px solid #2a2a2a' }}
                 onFocus={e => (e.target.style.borderColor = '#c9a84c')}
                 onBlur={e => (e.target.style.borderColor = '#2a2a2a')}
-                autoFocus
               />
             </div>
 
@@ -179,10 +263,11 @@ const Admin: React.FC = () => {
 
             <button
               type="submit"
-              className="w-full py-3 rounded-sm font-bold text-sm transition-all hover:brightness-110"
+              disabled={isLoggingIn}
+              className="w-full py-3 rounded-sm font-bold text-sm transition-all hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               style={{ backgroundColor: '#c9a84c', color: '#0a0a0a' }}
             >
-              Entrar
+              {isLoggingIn ? <><Loader2 className="w-4 h-4 animate-spin" /> Entrando...</> : 'Entrar'}
             </button>
           </form>
 
@@ -214,17 +299,23 @@ const Admin: React.FC = () => {
           >
             Admin <span style={{ color: '#c9a84c' }}>Dashboard</span>
           </span>
+          {/* Indicador realtime */}
+          <span className="flex items-center gap-1 ml-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
+            <span className="text-[10px]" style={{ color: '#4ade80' }}>ao vivo</span>
+          </span>
         </div>
         <div className="flex items-center gap-3">
           <button
-            onClick={loadAppointments}
-            className="p-2 rounded-lg transition-colors"
+            onClick={loadData}
+            disabled={isLoadingData}
+            className="p-2 rounded-lg transition-colors disabled:opacity-40"
             style={{ color: '#666' }}
             onMouseEnter={e => (e.currentTarget.style.color = '#c9a84c')}
             onMouseLeave={e => (e.currentTarget.style.color = '#666')}
             title="Recarregar"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className={`w-4 h-4 ${isLoadingData ? 'animate-spin' : ''}`} />
           </button>
           <a
             href="/"
@@ -240,12 +331,8 @@ const Admin: React.FC = () => {
             onClick={handleLogout}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
             style={{ color: '#f87171', border: '1px solid rgba(239,68,68,0.2)' }}
-            onMouseEnter={e => {
-              e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.08)';
-            }}
-            onMouseLeave={e => {
-              e.currentTarget.style.backgroundColor = 'transparent';
-            }}
+            onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.08)'; }}
+            onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
           >
             <LogOut className="w-3.5 h-3.5" /> Sair
           </button>
@@ -307,7 +394,6 @@ const Admin: React.FC = () => {
           className="p-4 rounded-xl border mb-6 flex flex-col sm:flex-row gap-3"
           style={{ backgroundColor: '#111111', borderColor: '#1e1e1e' }}
         >
-          {/* Search */}
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: '#555' }} />
             <input
@@ -322,22 +408,16 @@ const Admin: React.FC = () => {
             />
           </div>
 
-          {/* Date */}
           <input
             type="date"
             value={filterDate}
             onChange={e => setFilterDate(e.target.value)}
             className="px-3 py-2.5 rounded-lg text-sm text-white focus:outline-none"
-            style={{
-              backgroundColor: '#1a1a1a',
-              border: '1px solid #2a2a2a',
-              colorScheme: 'dark',
-            }}
+            style={{ backgroundColor: '#1a1a1a', border: '1px solid #2a2a2a', colorScheme: 'dark' }}
             onFocus={e => (e.target.style.borderColor = '#c9a84c')}
             onBlur={e => (e.target.style.borderColor = '#2a2a2a')}
           />
 
-          {/* Barber */}
           <select
             value={filterBarber}
             onChange={e => setFilterBarber(e.target.value)}
@@ -346,13 +426,10 @@ const Admin: React.FC = () => {
           >
             <option value="">Todos os barbeiros</option>
             {barbers.map(b => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
+              <option key={b.id} value={b.id}>{b.name}</option>
             ))}
           </select>
 
-          {/* Status */}
           <select
             value={filterStatus}
             onChange={e => setFilterStatus(e.target.value)}
@@ -361,20 +438,13 @@ const Admin: React.FC = () => {
           >
             <option value="">Todos os status</option>
             {(Object.keys(STATUS_CONFIG) as AppointmentStatus[]).map(s => (
-              <option key={s} value={s}>
-                {STATUS_CONFIG[s].label}
-              </option>
+              <option key={s} value={s}>{STATUS_CONFIG[s].label}</option>
             ))}
           </select>
 
           {(filterDate || filterBarber || filterStatus || search) && (
             <button
-              onClick={() => {
-                setFilterDate('');
-                setFilterBarber('');
-                setFilterStatus('');
-                setSearch('');
-              }}
+              onClick={() => { setFilterDate(''); setFilterBarber(''); setFilterStatus(''); setSearch(''); }}
               className="px-3 py-2 rounded-lg text-xs font-semibold transition-colors"
               style={{ color: '#f87171', border: '1px solid rgba(239,68,68,0.2)' }}
               onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.06)')}
@@ -390,7 +460,11 @@ const Admin: React.FC = () => {
           className="rounded-xl border overflow-hidden"
           style={{ backgroundColor: '#111111', borderColor: '#1e1e1e' }}
         >
-          {filtered.length === 0 ? (
+          {isLoadingData ? (
+            <div className="flex items-center justify-center py-16">
+              <Loader2 className="w-6 h-6 animate-spin" style={{ color: '#c9a84c' }} />
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="py-16 text-center" style={{ color: '#555' }}>
               <Scissors className="w-8 h-8 mx-auto mb-3 opacity-30" />
               <p className="text-sm">Nenhum agendamento encontrado.</p>
@@ -418,63 +492,40 @@ const Admin: React.FC = () => {
                       <tr
                         key={apt.id}
                         className="transition-colors"
-                        style={{
-                          borderBottom: idx < filtered.length - 1 ? '1px solid #1a1a1a' : 'none',
-                        }}
+                        style={{ borderBottom: idx < filtered.length - 1 ? '1px solid #1a1a1a' : 'none' }}
                         onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#141414')}
                         onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
                       >
-                        {/* Cliente */}
                         <td className="px-4 py-3">
-                          <p className="font-medium" style={{ color: '#e0e0e0' }}>
-                            {apt.clientName}
-                          </p>
-                          <p className="text-xs mt-0.5" style={{ color: '#666' }}>
-                            {formatPhone(apt.clientPhone)}
-                          </p>
+                          <p className="font-medium" style={{ color: '#e0e0e0' }}>{apt.clientName}</p>
+                          <p className="text-xs mt-0.5" style={{ color: '#666' }}>{formatPhone(apt.clientPhone)}</p>
                           {apt.observations && (
-                            <p className="text-xs mt-0.5 italic" style={{ color: '#555' }}>
-                              {apt.observations}
-                            </p>
+                            <p className="text-xs mt-0.5 italic" style={{ color: '#555' }}>{apt.observations}</p>
                           )}
                         </td>
 
-                        {/* Serviço */}
                         <td className="px-4 py-3">
                           <p style={{ color: '#ccc' }}>{getServiceName(apt.serviceId)}</p>
                           <p className="text-xs mt-0.5" style={{ color: '#c9a84c' }}>
-                            {formatPrice(services.find(s => s.id === apt.serviceId)?.price ?? 0)}
+                            {formatPrice(getServicePrice(apt.serviceId))}
                           </p>
                         </td>
 
-                        {/* Barbeiro */}
                         <td className="px-4 py-3" style={{ color: '#aaa' }}>
                           {getBarberName(apt.barberId)}
                         </td>
 
-                        {/* Data & Hora */}
                         <td className="px-4 py-3">
-                          <p className="font-semibold" style={{ color: '#e0e0e0' }}>
-                            {formatDate(apt.date)}
-                          </p>
-                          <p className="text-xs mt-0.5" style={{ color: '#888' }}>
-                            {apt.time}
-                          </p>
+                          <p className="font-semibold" style={{ color: '#e0e0e0' }}>{formatDate(apt.date)}</p>
+                          <p className="text-xs mt-0.5" style={{ color: '#888' }}>{apt.time}</p>
                         </td>
 
-                        {/* Status */}
                         <td className="px-4 py-3">
                           <select
                             value={apt.status}
-                            onChange={e =>
-                              handleStatusChange(apt.id, e.target.value as AppointmentStatus)
-                            }
+                            onChange={e => handleStatusChange(apt.id, e.target.value as AppointmentStatus)}
                             className="px-2.5 py-1.5 rounded-full text-xs font-bold cursor-pointer border focus:outline-none"
-                            style={{
-                              backgroundColor: sc.bg,
-                              color: sc.color,
-                              borderColor: sc.border,
-                            }}
+                            style={{ backgroundColor: sc.bg, color: sc.color, borderColor: sc.border }}
                           >
                             {(Object.keys(STATUS_CONFIG) as AppointmentStatus[]).map(s => (
                               <option key={s} value={s} style={{ backgroundColor: '#1a1a1a', color: '#fff' }}>
@@ -484,7 +535,6 @@ const Admin: React.FC = () => {
                           </select>
                         </td>
 
-                        {/* Ações */}
                         <td className="px-4 py-3">
                           <button
                             onClick={() => setDeleteId(apt.id)}
@@ -525,7 +575,7 @@ const Admin: React.FC = () => {
           <div
             className="absolute inset-0"
             style={{ backgroundColor: 'rgba(0,0,0,0.8)' }}
-            onClick={() => setDeleteId(null)}
+            onClick={() => !isDeleting && setDeleteId(null)}
           />
           <div
             className="relative w-full max-w-sm rounded-2xl p-6 border"
@@ -540,7 +590,8 @@ const Admin: React.FC = () => {
             <div className="flex gap-3">
               <button
                 onClick={() => setDeleteId(null)}
-                className="flex-1 py-2.5 rounded-lg text-sm font-semibold border transition-colors"
+                disabled={isDeleting}
+                className="flex-1 py-2.5 rounded-lg text-sm font-semibold border transition-colors disabled:opacity-40"
                 style={{ borderColor: '#2a2a2a', color: '#888' }}
                 onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#1a1a1a')}
                 onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
@@ -549,12 +600,13 @@ const Admin: React.FC = () => {
               </button>
               <button
                 onClick={() => handleDelete(deleteId)}
-                className="flex-1 py-2.5 rounded-lg text-sm font-bold transition-all"
+                disabled={isDeleting}
+                className="flex-1 py-2.5 rounded-lg text-sm font-bold transition-all disabled:opacity-60 flex items-center justify-center gap-2"
                 style={{ backgroundColor: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)' }}
-                onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.25)')}
-                onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.15)')}
+                onMouseEnter={e => !isDeleting && (e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.25)')}
+                onMouseLeave={e => !isDeleting && (e.currentTarget.style.backgroundColor = 'rgba(239,68,68,0.15)')}
               >
-                Excluir
+                {isDeleting ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Excluindo...</> : 'Excluir'}
               </button>
             </div>
           </div>

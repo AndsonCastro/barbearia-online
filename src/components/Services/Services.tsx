@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Clock, ChevronRight } from 'lucide-react';
-import { services } from '../../data/services';
 import { Service } from '../../types';
+import { getServices } from '../../lib/api';
 import { formatPrice } from '../../utils/helpers';
 
 interface ServicesProps {
@@ -85,6 +85,12 @@ const ServiceCard: React.FC<{ service: Service; onBook: (s: Service) => void }> 
 };
 
 const Services: React.FC<ServicesProps> = ({ onBookingWithService }) => {
+  const [services, setServices] = useState<Service[]>([]);
+
+  useEffect(() => {
+    getServices().then(setServices).catch(console.error);
+  }, []);
+
   return (
     <section id="servicos" className="py-24 px-4" style={{ backgroundColor: '#0a0a0a' }}>
       <div className="max-w-7xl mx-auto">
