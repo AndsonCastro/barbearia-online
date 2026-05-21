@@ -34,6 +34,8 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
   const [selectedTime, setSelectedTime] = useState('');
   const [availableSlots, setAvailableSlots] = useState<string[]>([]);
   const [isSlotsLoading, setIsSlotsLoading] = useState(false);
+  const [calMonth, setCalMonth] = useState(() => new Date().getMonth());
+  const [calYear, setCalYear] = useState(() => new Date().getFullYear());
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [observations, setObservations] = useState('');
@@ -55,6 +57,8 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
     setErrors({});
     setSavedAppointment(null);
     setStep(preSelectedService ? 'barber' : 'service');
+    setCalMonth(new Date().getMonth());
+    setCalYear(new Date().getFullYear());
     document.body.style.overflow = 'hidden';
 
     setIsLoadingData(true);
@@ -138,6 +142,16 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
   };
 
   if (!isOpen) return null;
+
+  const todayDate = new Date();
+  const minDate = getMinDate();
+  const maxDate = getMaxDate();
+  const calFirstDay = new Date(calYear, calMonth, 1).getDay();
+  const calDaysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+  const calCanPrevMonth = calYear > todayDate.getFullYear() || (calYear === todayDate.getFullYear() && calMonth > todayDate.getMonth());
+  const maxD = new Date(maxDate + 'T00:00:00');
+  const calCanNextMonth = calYear < maxD.getFullYear() || (calYear === maxD.getFullYear() && calMonth < maxD.getMonth());
+  const MONTH_NAMES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -370,49 +384,112 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
               <h3 className="text-base font-semibold mb-1" style={{ color: '#ccc' }}>
                 Escolha a data
               </h3>
-              <p className="text-xs mb-5" style={{ color: '#666' }}>
+              <p className="text-xs mb-4" style={{ color: '#666' }}>
                 {selectedService?.name} · {selectedBarber?.name}
               </p>
 
-              <div className="mb-4">
-                <label className="block text-sm font-medium mb-2" style={{ color: '#aaa' }}>
-                  Data do agendamento
-                </label>
-                <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={e => setSelectedDate(e.target.value)}
-                  min={getMinDate()}
-                  max={getMaxDate()}
-                  className="w-full p-3 rounded-lg text-white text-sm focus:outline-none transition-colors"
-                  style={{
-                    backgroundColor: '#1a1a1a',
-                    border: '1px solid #2a2a2a',
-                    colorScheme: 'dark',
-                  }}
-                  onFocus={e => (e.target.style.borderColor = '#c9a84c')}
-                  onBlur={e => (e.target.style.borderColor = '#2a2a2a')}
-                />
+              {/* Calendar */}
+              <div className="rounded-xl overflow-hidden" style={{ border: '1px solid #2a2a2a' }}>
+                {/* Month navigation */}
+                <div
+                  className="flex items-center justify-between px-4 py-3"
+                  style={{ backgroundColor: '#1a1a1a', borderBottom: '1px solid #222' }}
+                >
+                  <button
+                    onClick={() => {
+                      if (calMonth === 0) { setCalMonth(11); setCalYear(y => y - 1); }
+                      else setCalMonth(m => m - 1);
+                    }}
+                    disabled={!calCanPrevMonth}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                    style={{ color: '#c9a84c' }}
+                    onMouseEnter={e => { if (calCanPrevMonth) e.currentTarget.style.backgroundColor = 'rgba(201,168,76,0.12)'; }}
+                    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-sm font-semibold" style={{ color: '#ddd' }}>
+                    {MONTH_NAMES[calMonth]} {calYear}
+                  </span>
+                  <button
+                    onClick={() => {
+                      if (calMonth === 11) { setCalMonth(0); setCalYear(y => y + 1); }
+                      else setCalMonth(m => m + 1);
+                    }}
+                    disabled={!calCanNextMonth}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                    style={{ color: '#c9a84c' }}
+                    onMouseEnter={e => { if (calCanNextMonth) e.currentTarget.style.backgroundColor = 'rgba(201,168,76,0.12)'; }}
+                    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Day-of-week headers */}
+                <div className="grid grid-cols-7 px-2 pt-2" style={{ backgroundColor: '#111' }}>
+                  {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(d => (
+                    <div key={d} className="text-center text-xs font-semibold py-1" style={{ color: '#555' }}>
+                      {d}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Days grid */}
+                <div className="grid grid-cols-7 gap-1 p-2" style={{ backgroundColor: '#111' }}>
+                  {Array.from({ length: calFirstDay }, (_, i) => <div key={`e${i}`} />)}
+                  {Array.from({ length: calDaysInMonth }, (_, i) => {
+                    const day = i + 1;
+                    const dateStr = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                    const isPast = dateStr < minDate;
+                    const isFuture = dateStr > maxDate;
+                    const barberOff = selectedBarber ? !isBarberAvailableOnDate(selectedBarber, dateStr) : false;
+                    const disabled = isPast || isFuture || barberOff;
+                    const selected = dateStr === selectedDate;
+                    const isToday = dateStr === minDate;
+
+                    return (
+                      <button
+                        key={day}
+                        disabled={disabled}
+                        onClick={() => { setSelectedDate(dateStr); setStep('time'); }}
+                        className="flex items-center justify-center text-sm rounded-lg transition-all duration-150"
+                        style={{
+                          height: '36px',
+                          backgroundColor: selected ? '#c9a84c' : 'transparent',
+                          color: selected ? '#0a0a0a' : disabled ? '#2a2a2a' : '#ccc',
+                          cursor: disabled ? 'not-allowed' : 'pointer',
+                          border: isToday && !selected ? '1px solid rgba(201,168,76,0.45)' : '1px solid transparent',
+                          fontWeight: isToday || selected ? 700 : 400,
+                        }}
+                        onMouseEnter={e => {
+                          if (!disabled && !selected) {
+                            e.currentTarget.style.backgroundColor = 'rgba(201,168,76,0.12)';
+                            e.currentTarget.style.color = '#c9a84c';
+                          }
+                        }}
+                        onMouseLeave={e => {
+                          if (!disabled && !selected) {
+                            e.currentTarget.style.backgroundColor = 'transparent';
+                            e.currentTarget.style.color = '#ccc';
+                          }
+                        }}
+                      >
+                        {day}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {selectedDate && selectedBarber && !isBarberAvailableOnDate(selectedBarber, selectedDate) && (
-                <div
-                  className="p-3 rounded-lg text-sm mb-4"
-                  style={{ backgroundColor: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', color: '#f87171' }}
-                >
-                  {selectedBarber.name} não atende neste dia. Dias disponíveis:{' '}
-                  {selectedBarber.availableDays.map(getDayName).join(', ')}
-                </div>
-              )}
-
               {selectedBarber && (
-                <p className="text-xs" style={{ color: '#555' }}>
-                  Dias disponíveis:{' '}
-                  {selectedBarber.availableDays.map(getDayName).join(', ')}
+                <p className="text-xs mt-3" style={{ color: '#555' }}>
+                  {selectedBarber.name} atende:{' '}
+                  <span style={{ color: '#777' }}>{selectedBarber.availableDays.map(getDayName).join(', ')}</span>
                 </p>
               )}
 
-              <div className="flex items-center gap-3 mt-6">
+              <div className="mt-5">
                 <button
                   onClick={goBack}
                   className="flex items-center gap-1.5 text-sm transition-colors"
@@ -421,14 +498,6 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
                   onMouseLeave={e => (e.currentTarget.style.color = '#666')}
                 >
                   <ChevronLeft className="w-4 h-4" /> Voltar
-                </button>
-                <button
-                  onClick={goNext}
-                  disabled={!canGoNext()}
-                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-sm text-sm font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                  style={{ backgroundColor: '#c9a84c', color: '#0a0a0a' }}
-                >
-                  Próximo <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
