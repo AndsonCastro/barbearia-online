@@ -1,7 +1,7 @@
 import React from 'react';
 import { Scissors, Instagram, MessageCircle, Heart } from 'lucide-react';
 
-const WHATSAPP_NUMBER = '5585883677816';
+const WHATSAPP_NUMBER = '558588367816';
 const WHATSAPP_MESSAGE = encodeURIComponent('Olá! Gostaria de informações sobre agendamento na Barbearia Online.');
 
 const Footer: React.FC = () => {

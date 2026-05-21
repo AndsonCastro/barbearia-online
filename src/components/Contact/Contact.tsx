@@ -1,7 +1,7 @@
 import React from 'react';
 import { MapPin, Phone, Instagram, MessageCircle } from 'lucide-react';
 
-const WHATSAPP_NUMBER = '5585883677816';
+const WHATSAPP_NUMBER = '558588367816';
 const WHATSAPP_MESSAGE = encodeURIComponent('Olá! Gostaria de informações sobre agendamento na Barbearia Online.');
 
 const Contact: React.FC = () => {
@@ -60,7 +60,7 @@ const Contact: React.FC = () => {
 
             {/* Phone */}
             <a
-              href="tel:+5585883677816"
+              href="tel:+558588367816"
               className="flex items-center gap-4 p-5 rounded-xl border transition-all duration-300"
               style={{ backgroundColor: '#111111', borderColor: '#222222' }}
               onMouseEnter={e => {

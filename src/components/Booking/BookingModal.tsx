@@ -654,7 +654,7 @@ const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelecte
               <p className="text-xs mb-6 max-w-xs mx-auto" style={{ color: '#555' }}>
                 Em caso de dúvidas, entre em contato pelo WhatsApp{' '}
                 <a
-                  href="https://wa.me/5585883677816"
+                  href="https://wa.me/558588367816"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: '#c9a84c' }}
